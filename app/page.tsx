@@ -96,6 +96,7 @@ export default function App() {
 
   const [loading, setLoading] = useState(true);
   const [businessId, setBusinessId] = useState(null);
+  const [business, setBusiness] = useState(null);
   const [userId, setUserId] = useState(null);
 
   // ---- mapear filas de Supabase (snake_case) al formato que usa la UI ----
@@ -135,7 +136,7 @@ export default function App() {
       }
       setBusinessId(profile.business_id);
 
-      const [{ data: sectionRows }, { data: productRows }, { data: saleRows }] = await Promise.all([
+      const [{ data: sectionRows }, { data: productRows }, { data: saleRows }, { data: businessRow }] = await Promise.all([
         supabase.from('sections').select('*').eq('business_id', profile.business_id).order('position'),
         supabase.from('products').select('*').eq('business_id', profile.business_id),
         supabase
@@ -143,14 +144,39 @@ export default function App() {
           .select('*, sale_items(*)')
           .eq('business_id', profile.business_id)
           .order('number', { ascending: false }),
+        supabase.from('businesses').select('*').eq('id', profile.business_id).single(),
       ]);
 
       setSections(sectionRows || []);
       setProducts((productRows || []).map(mapProduct));
       setSales((saleRows || []).map(mapSale));
+      setBusiness(businessRow || null);
       setLoading(false);
     })();
   }, []);
+
+  const saveBusiness = async (updated) => {
+    const { data, error } = await supabase
+      .from('businesses')
+      .update({
+        name: updated.name,
+        phone: updated.phone || null,
+        address: updated.address || null,
+        receipt_note: updated.receipt_note || null,
+        currency: updated.currency || 'ARS',
+        logo_url: updated.logo_url || null,
+      })
+      .eq('id', businessId)
+      .select()
+      .single();
+
+    if (error || !data) {
+      showToast('No se pudo guardar');
+      return;
+    }
+    setBusiness(data);
+    showToast('Configuración guardada ✓');
+  };
 
   const [cart, setCart] = useState([]);
   const [saleSearch, setSaleSearch] = useState('');
@@ -432,7 +458,7 @@ export default function App() {
           <div className="h-8 w-8 rounded-lg flex items-center justify-center" style={{ background: ACCENT }}>
             <Store size={16} color="white" />
           </div>
-          <span className="font-semibold text-[15px]">Mi Negocio</span>
+          <span className="font-semibold text-[15px]">{business?.name || 'Mi Negocio'}</span>
         </div>
         <nav className="flex-1 px-3 py-4 space-y-1">
           {navItems.map((item) => (
@@ -570,6 +596,7 @@ export default function App() {
           {view === 'receipt' && (
             <ReceiptView
               sale={sales.find((s) => s.id === activeReceiptId)}
+              business={business}
               saleTotal={saleTotal}
               onBack={() => setView('sales')}
               showToast={showToast}
@@ -588,6 +615,10 @@ export default function App() {
           )}
 
           {view === 'more' && <MoreMenu onNavigate={goto} />}
+
+          {view === 'settings' && (
+            <BusinessSettings business={business} onSave={saveBusiness} onBack={() => setView('more')} />
+          )}
         </div>
       </main>
 
@@ -1194,7 +1225,7 @@ function NewSale({
 }
 
 /* ---------------- Receipt ---------------- */
-function ReceiptView({ sale, saleTotal, onBack, showToast }) {
+function ReceiptView({ sale, business, saleTotal, onBack, showToast }) {
   if (!sale) return null;
   const subtotal = sale.items.reduce((s, it) => s + it.qty * it.price, 0);
   return (
@@ -1208,7 +1239,7 @@ function ReceiptView({ sale, saleTotal, onBack, showToast }) {
 
       <div className="bg-white rounded-lg border border-zinc-200 p-5">
         <div className="text-center mb-4 pb-4 border-b border-dashed border-zinc-200">
-          <p className="text-[15px] font-semibold text-zinc-900">Mi Negocio</p>
+          <p className="text-[15px] font-semibold text-zinc-900">{business?.name || 'Mi Negocio'}</p>
           <p className="text-[12px] text-zinc-500">Comprobante de venta</p>
         </div>
 
@@ -1357,7 +1388,7 @@ function MoreMenu({ onNavigate }) {
   const items = [
     { icon: Receipt, label: 'Comprobantes', onClick: () => onNavigate('sales') },
     { icon: Users, label: 'Usuarios', onClick: () => {} },
-    { icon: Settings, label: 'Configuración del negocio', onClick: () => {} },
+    { icon: Settings, label: 'Configuración del negocio', onClick: () => onNavigate('settings') },
   ];
   return (
     <div className="space-y-4">
@@ -1373,6 +1404,73 @@ function MoreMenu({ onNavigate }) {
           </button>
         ))}
       </div>
+    </div>
+  );
+}
+
+/* ---------------- Business settings ---------------- */
+function BusinessSettings({ business, onSave, onBack }) {
+  const [form, setForm] = useState({
+    name: business?.name || '',
+    phone: business?.phone || '',
+    address: business?.address || '',
+    receipt_note: business?.receipt_note || '',
+    currency: business?.currency || 'ARS',
+    logo_url: business?.logo_url || '',
+  });
+  const [saving, setSaving] = useState(false);
+
+  const set = (key) => (e) => setForm((f) => ({ ...f, [key]: e.target.value }));
+
+  const handleSave = async () => {
+    setSaving(true);
+    await onSave(form);
+    setSaving(false);
+  };
+
+  return (
+    <div className="space-y-4">
+      <div className="flex items-center gap-2">
+        <button onClick={onBack} className="p-1.5 -ml-1.5 rounded-md hover:bg-zinc-100">
+          <ChevronLeft size={20} />
+        </button>
+        <p className="text-[18px] font-semibold">Configuración del negocio</p>
+      </div>
+
+      <div className="bg-white rounded-lg border border-zinc-200 p-4 space-y-4">
+        <Field label="Nombre del negocio">
+          <input className={inputCls} value={form.name} onChange={set('name')} placeholder="Mi Negocio" />
+        </Field>
+        <Field label="Teléfono">
+          <input className={inputCls} value={form.phone} onChange={set('phone')} placeholder="Ej: 3624 123456" />
+        </Field>
+        <Field label="Dirección">
+          <input className={inputCls} value={form.address} onChange={set('address')} placeholder="Calle, número, localidad" />
+        </Field>
+        <Field label="URL del logo (opcional)">
+          <input className={inputCls} value={form.logo_url} onChange={set('logo_url')} placeholder="https://..." />
+        </Field>
+        <Field label="Moneda">
+          <input className={inputCls} value={form.currency} onChange={set('currency')} placeholder="ARS" />
+        </Field>
+        <Field label="Texto que aparece en los comprobantes">
+          <textarea
+            className="w-full rounded-lg border border-zinc-200 bg-white px-3 py-2.5 text-[15px] text-zinc-900 placeholder-zinc-400 focus:outline-none focus:ring-2 min-h-[80px]"
+            value={form.receipt_note}
+            onChange={set('receipt_note')}
+            placeholder="Ej: ¡Gracias por tu compra!"
+          />
+        </Field>
+      </div>
+
+      <button
+        onClick={handleSave}
+        disabled={saving}
+        className="w-full h-11 rounded-lg text-white text-[15px] font-semibold disabled:opacity-50"
+        style={{ background: ACCENT }}
+      >
+        {saving ? 'Guardando...' : 'Guardar cambios'}
+      </button>
     </div>
   );
 }
